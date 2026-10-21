@@ -1,0 +1,42 @@
+/* stub X11 headers, only used by the rzwm test harness */
+
+#ifndef STUB_X_H
+#define STUB_X_H
+
+#define KeyPress            2
+#define KeyRelease          3
+#define ButtonPress         4
+#define ButtonRelease       5
+#define MotionNotify        6
+#define EnterNotify         7
+#define LeaveNotify         8
+#define FocusIn             9
+#define FocusOut            10
+#define KeymapNotify        11
+#define Expose              12
+#define GraphicsExpose      13
+#define NoExpose            14
+#define VisibilityNotify    15
+#define CreateNotify        16
+#define DestroyNotify       17
+#define UnmapNotify         18
+#define MapNotify           19
+#define MapRequest          20
+#define ReparentNotify      21
+#define ConfigureNotify     22
+#define ConfigureRequest    23
+#define GravityNotify       24
+#define CirculateNotify     25
+#define PropertyNotify      28
+#define SelectionClear      29
+#define SelectionRequest    30
+#define SelectionNotify     31
+#define ColormapNotify      32
+#define ClientMessage       33
+#define MappingNotify       34
+
+#define LASTEvent           36
+
+#define NoneEvent           0
+
+#endif /* STUB_X_H */

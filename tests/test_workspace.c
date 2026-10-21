@@ -1,0 +1,381 @@
+/* Test harness for rzwm.
+ *
+ * It runs the window manager against a stub Xlib (tests/stub) so the
+ * workspace logic can be exercised without a real X server.
+ *
+ * Build and run with: make test
+ */
+
+#define main rzwm_main
+#include "../rzwm.c"
+#undef main
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <limits.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int failures = 0;
+static int checks = 0;
+
+#define CHECK(cond, ...) do {                                              \
+	checks++;                                                            \
+	if (!(cond)) {                                                        \
+		failures++;                                                      \
+		printf("  FAIL: ");                                            \
+		printf(__VA_ARGS__);                                            \
+		printf("  [%s:%d]\n", __FILE__, __LINE__);                     \
+	}                                                                     \
+	else {                                                                \
+		printf("  ok:   ");                                            \
+		printf(__VA_ARGS__);                                            \
+		printf("\n");                                                   \
+	}                                                                     \
+} while (0)
+
+static void map_window(Window w)
+{
+	XEvent ev = { 0 };
+	ev.type = MapRequest;
+	ev.xmaprequest.window = w;
+	on_map_req(&ev);
+}
+
+/* the workspace a window was placed in, -1 when unknown */
+static int window_workspace(Window w)
+{
+	Client* c = find_client(w);
+	if (!c)
+		return -1;
+	return get_client_workspace(c);
+}
+
+static int window_monitor(Window w)
+{
+	Client* c = find_client(w);
+	if (!c)
+		return -1;
+	return c->mon;
+}
+
+/* directory holding the sources */
+static const char* project_dir(void)
+{
+#ifdef RZWM_TEST_DIR
+	return RZWM_TEST_DIR;
+#else
+	return ".";
+#endif
+}
+
+/* copy a file, returns 0 on success */
+static int copy_file(const char* src, const char* dst)
+{
+	FILE* in = fopen(src, "r");
+	if (!in)
+		return -1;
+
+	FILE* out = fopen(dst, "w");
+	if (!out) {
+		fclose(in);
+		return -1;
+	}
+
+	char buf[512];
+	size_t n;
+	while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
+		fwrite(buf, 1, n, out);
+
+	fclose(in);
+	fclose(out);
+	return 0;
+}
+
+int main(void)
+{
+	/* keep the harness away from the user configuration */
+	setenv("HOME", "/tmp/rzwm-test-home", 1);
+	unsetenv("XDG_CONFIG_HOME");
+
+	stub_reset();
+	setup();
+
+	/* the stub cursor should not jump around while testing */
+	cfg.warp_cursor = False;
+
+	printf("\n== setup ==\n");
+	CHECK(mon_cnt == 2, "two monitors detected");
+	CHECK(cur_ws[0] == 0 && cur_ws[1] == 0, "both monitors start on workspace 0");
+
+	printf("\n== windows open on the monitor holding the cursor ==\n");
+	stub_set_pointer(100, 100);
+	Window w1 = stub_new_window(0, 0, 800, 600);
+	map_window(w1);
+
+	stub_set_pointer(2000, 100);
+	Window w2 = stub_new_window(1920, 0, 800, 600);
+	map_window(w2);
+
+	CHECK(window_monitor(w1) == 0, "first window landed on monitor 0");
+	CHECK(window_monitor(w2) == 1, "second window landed on monitor 1");
+	CHECK(window_workspace(w1) == 0, "first window is on workspace 0");
+	CHECK(window_workspace(w2) == 0, "second window is on workspace 0");
+	CHECK(stub_window_mapped(w1) && stub_window_mapped(w2), "both windows are mapped");
+
+	printf("\n== every monitor tiles its own windows ==\n");
+	int x1 = 0, y1 = 0, gx1 = 0, gy1 = 0, x2 = 0, y2 = 0, gx2 = 0, gy2 = 0;
+	stub_window_geometry(w1, &x1, &y1, &gx1, &gy1);
+	stub_window_geometry(w2, &x2, &y2, &gx2, &gy2);
+	CHECK(x1 >= 0 && x1 < 1920, "window of monitor 0 was tiled on monitor 0");
+	CHECK(x2 >= 1920 && x2 < 3840, "window of monitor 1 was tiled on monitor 1");
+
+	printf("\n== switching a workspace on one monitor leaves the other alone ==\n");
+	mon_cur = 0;
+	change_workspace(3);
+
+	CHECK(cur_ws[0] == 3, "monitor 0 now shows workspace 3");
+	CHECK(cur_ws[1] == 0, "monitor 1 still shows workspace 0");
+	CHECK(!stub_window_mapped(w1), "window of monitor 0 got unmapped");
+	CHECK(stub_window_mapped(w2), "window of monitor 1 stayed mapped");
+	CHECK(window_workspace(w1) == 0, "window of monitor 0 kept its workspace");
+
+	printf("\n== cycling through workspaces ==\n");
+	change_workspace(0);
+	CHECK(cur_ws[0] == 0, "monitor 0 back on workspace 0");
+
+	switch_next_workspace();
+	CHECK(cur_ws[0] == 1, "next moved monitor 0 to workspace 1");
+	CHECK(cur_ws[1] == 0, "next did not touch monitor 1");
+
+	switch_prev_workspace();
+	CHECK(cur_ws[0] == 0, "prev moved monitor 0 back to workspace 0");
+
+	switch_prev_workspace();
+	CHECK(cur_ws[0] == NUM_WORKSPACES - 1, "prev wrapped around to the last workspace");
+
+	switch_next_workspace();
+	CHECK(cur_ws[0] == 0, "next wrapped around to the first workspace");
+
+	for (int i = 0; i < NUM_WORKSPACES; i++)
+		switch_next_workspace();
+	CHECK(cur_ws[0] == 0, "a full cycle returns to the starting workspace");
+
+	printf("\n== cycling on the second monitor is independent ==\n");
+	mon_cur = 0;
+	change_workspace(2);
+	CHECK(cur_ws[0] == 2, "monitor 0 shows workspace 2");
+
+	mon_cur = 1;
+	switch_next_workspace();
+	CHECK(cur_ws[1] == 1, "monitor 1 moved to workspace 1");
+	CHECK(cur_ws[0] == 2, "monitor 0 stayed on workspace 2");
+
+	switch_previous_workspace();
+	CHECK(cur_ws[1] == 0, "switch_previous_workspace went back on monitor 1");
+	CHECK(cur_ws[0] == 2, "switch_previous_workspace left monitor 0 alone");
+
+	printf("\n== focus is tracked per monitor ==\n");
+	Client* c1 = find_client(w1);
+	Client* c2 = find_client(w2);
+	CHECK(c1 && c2, "both clients are managed");
+
+	/* the window of monitor 0 only takes focus once its workspace is shown */
+	mon_cur = 0;
+	change_workspace(0);
+	CHECK(cur_ws[0] == 0, "monitor 0 shows workspace 0 again");
+
+	mon_cur = 1;
+	set_input_focus(c2, False, False);
+	CHECK(get_focused() == c2, "monitor 1 focuses its own window");
+
+	mon_cur = 0;
+	set_input_focus(c1, False, False);
+	CHECK(get_focused() == c1, "monitor 0 focuses its own window");
+	CHECK(workspaces[0].mon_focused[0] == c1, "workspace 0 remembers the focus of monitor 0");
+	CHECK(workspaces[0].mon_focused[1] == c2, "workspace 0 remembers the focus of monitor 1");
+
+	/* focusing a window of another workspace is refused */
+	change_workspace(2);
+	mon_cur = 0;
+	set_input_focus(c1, False, False);
+	CHECK(get_focused() != c1, "a hidden window does not take the focus");
+
+	printf("\n== moving a window to another workspace ==\n");
+	mon_cur = 1;
+	move_to_workspace(c2, 5);
+	CHECK(window_workspace(w2) == 5, "window moved to workspace 5");
+	CHECK(cur_ws[1] == 0, "monitor 1 keeps showing workspace 0");
+	CHECK(!stub_window_mapped(w2), "window is hidden while its monitor shows another workspace");
+
+	change_workspace_on(1, 5, True);
+	CHECK(cur_ws[1] == 5, "monitor 1 now shows workspace 5");
+	CHECK(stub_window_mapped(w2), "window shows up again");
+	CHECK(cur_ws[0] == 2, "monitor 0 was not disturbed");
+	printf("\n== a window opens on the workspace of its own monitor ==\n");
+	stub_set_pointer(2000, 100);
+	Window w3 = stub_new_window(1920, 0, 800, 600);
+	map_window(w3);
+	CHECK(window_workspace(w3) == 5, "new window joined the workspace of monitor 1");
+	CHECK(window_monitor(w3) == 1, "new window is on monitor 1");
+	CHECK(stub_window_mapped(w3), "new window is mapped");
+
+	printf("\n== moving a window to another monitor ==\n");
+	mon_cur = 1;
+	set_input_focus(c2, False, False);
+	move_next_mon();
+	CHECK(window_monitor(w2) == 0, "window moved to monitor 0");
+	CHECK(window_workspace(w2) == 5, "window kept its workspace");
+	CHECK(cur_ws[0] == 5, "monitor 0 shows the workspace of the window");
+	CHECK(cur_ws[1] == 5, "monitor 1 kept showing workspace 5");
+
+	printf("\n== the current desktop property follows the focused monitor ==\n");
+	mon_cur = 0;
+	change_workspace(4);
+	CHECK(stub_root_desktop() == 4, "root property reports workspace 4");
+	mon_cur = 1;
+	change_workspace(6);
+	CHECK(stub_root_desktop() == 6, "root property reports workspace 6");
+	CHECK(cur_ws[0] == 4, "monitor 0 still shows workspace 4");
+
+	printf("\n== the new calls can be bound ==\n");
+	mkdir("/tmp/rzwm-test-home", 0755);
+	FILE* rc = fopen("/tmp/rzwm-test-home/rzwmrc", "w");
+	fputs("call : mod + bracketright : switch_next_workspace\n"
+	      "call : mod + bracketleft : switch_prev_workspace\n", rc);
+	fclose(rc);
+	setenv("XDG_CONFIG_HOME", "/tmp/rzwm-test-home", 1);
+
+	free_config(&cfg);
+	init_defaults();
+	CHECK(parse(&cfg) == 0, "configuration using the new calls parsed");
+
+	Bool found_next = False, found_prev = False;
+	for (int i = 0; i < cfg.n_binds; i++) {
+		if (cfg.binds[i].type != TYPE_FUNC)
+			continue;
+		if (cfg.binds[i].action.fn == switch_next_workspace)
+			found_next = True;
+		if (cfg.binds[i].action.fn == switch_prev_workspace)
+			found_prev = True;
+	}
+	CHECK(found_next, "switch_next_workspace is bound");
+	CHECK(found_prev, "switch_prev_workspace is bound");
+	cfg.warp_cursor = False;
+
+	printf("\n== the shipped default config is valid ==\n");
+	char default_rc[PATH_MAX];
+	snprintf(default_rc, sizeof(default_rc), "%s/default_rzwmrc", project_dir());
+	CHECK(access(default_rc, R_OK) == 0, "default_rzwmrc was found");
+	CHECK(copy_file(default_rc, "/tmp/rzwm-test-home/rzwmrc") == 0,
+	      "default_rzwmrc was copied to the test config");
+
+	/* collect everything the parser complains about */
+	const char* log_path = "/tmp/rzwm-test-home/parse.log";
+	FILE* log = fopen(log_path, "w");
+	CHECK(log != NULL, "the parse log could be opened");
+
+	int saved_stderr = dup(fileno(stderr));
+	if (log) {
+		fflush(stderr);
+		dup2(fileno(log), fileno(stderr));
+	}
+
+	free_config(&cfg);
+	init_defaults();
+	int parse_rc = parse(&cfg);
+
+	fflush(stderr);
+	if (saved_stderr >= 0) {
+		dup2(saved_stderr, fileno(stderr));
+		close(saved_stderr);
+	}
+	if (log)
+		fclose(log);
+	cfg.warp_cursor = False;
+
+	CHECK(parse_rc == 0, "the default config parsed without errors");
+
+	Bool complained = False;
+	FILE* log_read = fopen(log_path, "r");
+	if (log_read) {
+		char l[512];
+		while (fgets(l, sizeof(l), log_read))
+			if (strstr(l, "unknown") || strstr(l, "bad key") ||
+			    strstr(l, "missing") || strstr(l, "invalid"))
+				complained = True;
+		fclose(log_read);
+	}
+	CHECK(!complained, "the default config has no complaints");
+
+	Bool default_next = False, default_prev = False, default_previous = False;
+	for (int i = 0; i < cfg.n_binds; i++) {
+		if (cfg.binds[i].type != TYPE_FUNC)
+			continue;
+		if (cfg.binds[i].action.fn == switch_next_workspace)
+			default_next = True;
+		if (cfg.binds[i].action.fn == switch_prev_workspace)
+			default_prev = True;
+		if (cfg.binds[i].action.fn == switch_previous_workspace)
+			default_previous = True;
+	}
+	CHECK(default_next, "the default config binds switch_next_workspace");
+	CHECK(default_prev, "the default config binds switch_prev_workspace");
+	CHECK(default_previous, "the default config binds switch_previous_workspace");
+
+	printf("\n== the config is read from ~/.config/rzwmrc ==\n");
+	mkdir("/tmp/rzwm-test-home/.config", 0755);
+	FILE* home_rc = fopen("/tmp/rzwm-test-home/.config/rzwmrc", "w");
+	CHECK(home_rc != NULL, "the config in ~/.config was created");
+	if (home_rc) {
+		fputs("# a config in the home directory\n"
+		      "gaps : 42\n"
+		      "call : mod + bracketright : switch_next_workspace\n", home_rc);
+		fclose(home_rc);
+	}
+
+	/* no XDG_CONFIG_HOME, so only the home directory can be used */
+	unsetenv("XDG_CONFIG_HOME");
+
+	log = fopen(log_path, "w");
+	saved_stderr = dup(fileno(stderr));
+	if (log) {
+		fflush(stderr);
+		dup2(fileno(log), fileno(stderr));
+	}
+
+	free_config(&cfg);
+	init_defaults();
+	parse_rc = parse(&cfg);
+
+	fflush(stderr);
+	if (saved_stderr >= 0) {
+		dup2(saved_stderr, fileno(stderr));
+		close(saved_stderr);
+	}
+	if (log)
+		fclose(log);
+	cfg.warp_cursor = False;
+
+	Bool used_home = False;
+	log_read = fopen(log_path, "r");
+	if (log_read) {
+		char l[512];
+		while (fgets(l, sizeof(l), log_read))
+			if (strstr(l, "/tmp/rzwm-test-home/.config/rzwmrc"))
+				used_home = True;
+		fclose(log_read);
+	}
+	CHECK(used_home, "the parser used ~/.config/rzwmrc");
+	CHECK(cfg.gaps == 42, "the options of ~/.config/rzwmrc were applied");
+
+	Bool home_next = False;
+	for (int i = 0; i < cfg.n_binds; i++)
+		if (cfg.binds[i].type == TYPE_FUNC && cfg.binds[i].action.fn == switch_next_workspace)
+			home_next = True;
+	CHECK(home_next, "the bindings of ~/.config/rzwmrc were applied");
+
+	printf("\n%d checks, %d failures\n", checks, failures);
+	return failures ? 1 : 0;
+}
