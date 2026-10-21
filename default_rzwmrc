@@ -22,10 +22,10 @@ start_fullscreen        : "mpv", "vlc"
 # Keybinds:
 # Commands must be surrounded with ""
 # Function calls don't need this
-mod_key : super
+mod_key : alt
 
 # Application Launchers:
-bind : mod + Return : "st"
+bind : mod + shift + Return : "st"
 bind : mod + b : "firefox"
 bind : mod + p : "dmenu_run"
 
@@ -106,3 +106,17 @@ workspace : mod + shift + 8  : swap 8
 workspace : mod + 9          : move 9
 workspace : mod + shift + 9  : swap 9
 
+# Media keys
+bind : XF86AudioMute : "pactl set-sink-mute @DEFAULT_SINK@ toggle"
+bind : XF86AudioLowerVolume : "pactl set-sink-volume @DEFAULT_SINK@ -5%"
+bind : XF86AudioRaiseVolume : "pactl set-sink-volume @DEFAULT_SINK@ +5%"
+bind : XF86MonBrightnessDown : "brightnessctl set 5%-"
+bind : XF86MonBrightnessUp : "brightnessctl set 5%+"
+
+# Media controls
+bind : mod + F9 : "playerctl previous"
+bind : mod + F10 : "playerctl play-pause"
+bind : mod + F11 : "playerctl next"
+
+# Screenshot
+bind : Print : "scrot -s -f /home/rozo/Pictures/screenshots/%Y-%m-%d-%H%M%S_scrot.png"
