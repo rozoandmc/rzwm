@@ -83,6 +83,28 @@ static Bool window_hidden(Window w)
 	return window_has_ewmh_state(w, atoms[ATOM_NET_WM_STATE_HIDDEN]);
 }
 
+/* the per-monitor desktop property, returns the number of entries */
+static int monitor_desktops(long* out, int max)
+{
+	Atom actual;
+	int format;
+	unsigned long n = 0, after = 0;
+	unsigned char* data = NULL;
+	int count = 0;
+
+	if (XGetWindowProperty(dpy, root, atoms[ATOM_RZWM_CURRENT_DESKTOPS], 0, MAX_MONITORS,
+	                       False, XA_CARDINAL, &actual, &format, &n, &after, &data) == Success &&
+	    data) {
+		count = (int)n;
+		if (count > max)
+			count = max;
+		for (int i = 0; i < count; i++)
+			out[i] = ((long*)data)[i];
+		XFree(data);
+	}
+	return count;
+}
+
 /* directory holding the sources */
 static const char* project_dir(void)
 {
@@ -132,6 +154,12 @@ int main(void)
 	CHECK(mon_cnt == 2, "two monitors detected");
 	CHECK(cur_ws[0] == 0 && cur_ws[1] == 0, "both monitors start on workspace 0");
 
+	long desktops[MAX_MONITORS] = { 0 };
+	int desktop_count = monitor_desktops(desktops, MAX_MONITORS);
+	CHECK(desktop_count == 2, "per-monitor desktop property has one entry per monitor");
+	CHECK(desktops[0] == 0 && desktops[1] == 0,
+	      "per-monitor desktop property starts both monitors on workspace 0");
+
 	printf("\n== windows open on the monitor holding the cursor ==\n");
 	stub_set_pointer(100, 100);
 	Window w1 = stub_new_window(0, 0, 800, 600);
@@ -163,6 +191,11 @@ int main(void)
 
 	CHECK(cur_ws[0] == 3, "monitor 0 now shows workspace 3");
 	CHECK(cur_ws[1] == 0, "monitor 1 still shows workspace 0");
+
+	desktop_count = monitor_desktops(desktops, MAX_MONITORS);
+	CHECK(desktop_count == 2, "per-monitor desktop property still has two entries");
+	CHECK(desktops[0] == 3 && desktops[1] == 0,
+	      "per-monitor desktop property reports the independent workspaces");
 	CHECK(!stub_window_mapped(w1), "window of monitor 0 got unmapped");
 	CHECK(stub_window_mapped(w2), "window of monitor 1 stayed mapped");
 	CHECK(window_workspace(w1) == 0, "window of monitor 0 kept its workspace");

@@ -36,6 +36,10 @@ Consequences:
   dragging it) switches the target monitor to the window's workspace, so the
   window stays visible.
 * `_NET_CURRENT_DESKTOP` reports the workspace of the focused monitor.
+* `_RZWM_CURRENT_DESKTOPS` is a CARDINAL array with one workspace number per
+  monitor, in Xinerama order. Status bars such as
+  [rzbar](https://codeberg.org/rozodru/rzbar) use it to highlight the active
+  workspace independently on every monitor.
 
 ### Iconified hidden workspaces
 

@@ -140,6 +140,7 @@ static void tile(void);
 static void unlink_client(Client* c);
 static void update_borders(void);
 static void update_modifier_masks(void);
+static void update_monitor_desktops(void);
 static void update_mons(void);
 static void update_net_client_list(void);
 static void update_net_client_list_stacking(void);
@@ -189,6 +190,7 @@ static const char* atom_names[ATOM_COUNT] = {
 	[ATOM_NET_WM_WINDOW_TYPE_NOTIFICATION]  = "_NET_WM_WINDOW_TYPE_NOTIFICATION",
 	[ATOM_NET_WM_STATE_MODAL]               = "_NET_WM_STATE_MODAL",
 	[ATOM_RZWM_TIMESTAMP]                   = "_RZWM_TIMESTAMP",
+	[ATOM_RZWM_CURRENT_DESKTOPS]            = "_RZWM_CURRENT_DESKTOPS",
 	[ATOM_UTF8_STRING]                      = "UTF8_STRING",
 	[ATOM_WM_PROTOCOLS]                     = "WM_PROTOCOLS",
 };
@@ -428,6 +430,24 @@ void centre_window(void)
 	centre_client(c);
 }
 
+/* publish the workspace shown on every monitor, in Xinerama order */
+static void update_monitor_desktops(void)
+{
+	long desktops[MAX_MONITORS];
+	int count = mon_cnt;
+
+	if (count < 1)
+		count = 1;
+	if (count > MAX_MONITORS)
+		count = MAX_MONITORS;
+
+	for (int i = 0; i < count; i++)
+		desktops[i] = cur_ws[i];
+
+	XChangeProperty(dpy, root, atoms[ATOM_RZWM_CURRENT_DESKTOPS], XA_CARDINAL, 32,
+	                PropModeReplace, (unsigned char *)desktops, count);
+}
+
 static void change_workspace(int ws)
 {
 	change_workspace_on(mon_index(mon_cur), ws, True);
@@ -485,6 +505,7 @@ static void change_workspace_on(int mon, int ws, Bool warp)
 	long desktop = cur_ws[mon_index(mon_cur)];
 	XChangeProperty(dpy, root, atoms[ATOM_NET_CURRENT_DESKTOP], XA_CARDINAL, 32,
 	                PropModeReplace, (unsigned char *)&desktop, 1);
+	update_monitor_desktops();
 }
 
 static int clean_mask(int mask)
@@ -2053,6 +2074,9 @@ static void setup_atoms(void)
 	XChangeProperty(dpy, root, atoms[ATOM_NET_CURRENT_DESKTOP], XA_CARDINAL, 32,
 			        PropModeReplace, (const unsigned char *)&current_desktop, 1);
 
+	/* one desktop per monitor for per-monitor status bars */
+	update_monitor_desktops();
+
 	/* load supported list */
 	XChangeProperty(dpy, root, atoms[ATOM_NET_SUPPORTED], XA_ATOM, 32,
 			        PropModeReplace, (const unsigned char *)atoms, ATOM_COUNT);
@@ -2363,6 +2387,8 @@ static void update_mons(void)
 	}
 
 	free(old);
+
+	update_monitor_desktops();
 }
 
 static void update_net_client_list(void)
