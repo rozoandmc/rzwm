@@ -60,6 +60,29 @@ static int window_monitor(Window w)
 	return c->mon;
 }
 
+/* the ICCCM WM_STATE of a window, -1 when unset */
+static long window_state(Window w)
+{
+	Atom actual;
+	int format;
+	unsigned long n = 0, after = 0;
+	unsigned char* data = NULL;
+	long state = -1;
+
+	if (XGetWindowProperty(dpy, w, atoms[ATOM_WM_STATE], 0, 2, False, atoms[ATOM_WM_STATE],
+	                       &actual, &format, &n, &after, &data) == Success && data) {
+		if (n > 0)
+			state = ((long*)data)[0];
+		XFree(data);
+	}
+	return state;
+}
+
+static Bool window_hidden(Window w)
+{
+	return window_has_ewmh_state(w, atoms[ATOM_NET_WM_STATE_HIDDEN]);
+}
+
 /* directory holding the sources */
 static const char* project_dir(void)
 {
@@ -123,6 +146,9 @@ int main(void)
 	CHECK(window_workspace(w1) == 0, "first window is on workspace 0");
 	CHECK(window_workspace(w2) == 0, "second window is on workspace 0");
 	CHECK(stub_window_mapped(w1) && stub_window_mapped(w2), "both windows are mapped");
+	CHECK(window_state(w1) == NormalState && window_state(w2) == NormalState,
+	      "visible windows are in the normal state");
+	CHECK(!window_hidden(w1) && !window_hidden(w2), "visible windows are not marked hidden");
 
 	printf("\n== every monitor tiles its own windows ==\n");
 	int x1 = 0, y1 = 0, gx1 = 0, gy1 = 0, x2 = 0, y2 = 0, gx2 = 0, gy2 = 0;
@@ -140,10 +166,16 @@ int main(void)
 	CHECK(!stub_window_mapped(w1), "window of monitor 0 got unmapped");
 	CHECK(stub_window_mapped(w2), "window of monitor 1 stayed mapped");
 	CHECK(window_workspace(w1) == 0, "window of monitor 0 kept its workspace");
+	CHECK(window_state(w1) == IconicState, "window of monitor 0 was iconified");
+	CHECK(window_hidden(w1), "window of monitor 0 is marked hidden");
+	CHECK(window_state(w2) == NormalState && !window_hidden(w2),
+	      "window of monitor 1 is still normal");
 
 	printf("\n== cycling through workspaces ==\n");
 	change_workspace(0);
 	CHECK(cur_ws[0] == 0, "monitor 0 back on workspace 0");
+	CHECK(window_state(w1) == NormalState, "returned window is normal again");
+	CHECK(!window_hidden(w1), "returned window is no longer marked hidden");
 
 	switch_next_workspace();
 	CHECK(cur_ws[0] == 1, "next moved monitor 0 to workspace 1");
@@ -208,10 +240,14 @@ int main(void)
 	CHECK(window_workspace(w2) == 5, "window moved to workspace 5");
 	CHECK(cur_ws[1] == 0, "monitor 1 keeps showing workspace 0");
 	CHECK(!stub_window_mapped(w2), "window is hidden while its monitor shows another workspace");
+	CHECK(window_state(w2) == IconicState, "hidden window is iconified");
+	CHECK(window_hidden(w2), "hidden window is marked hidden");
 
 	change_workspace_on(1, 5, True);
 	CHECK(cur_ws[1] == 5, "monitor 1 now shows workspace 5");
 	CHECK(stub_window_mapped(w2), "window shows up again");
+	CHECK(window_state(w2) == NormalState && !window_hidden(w2),
+	      "window is normal again when its workspace returns");
 	CHECK(cur_ws[0] == 2, "monitor 0 was not disturbed");
 	printf("\n== a window opens on the workspace of its own monitor ==\n");
 	stub_set_pointer(2000, 100);
@@ -238,6 +274,24 @@ int main(void)
 	change_workspace(6);
 	CHECK(stub_root_desktop() == 6, "root property reports workspace 6");
 	CHECK(cur_ws[0] == 4, "monitor 0 still shows workspace 4");
+
+	printf("\n== windows opening on a hidden workspace are iconified ==\n");
+	stub_set_pointer(100, 100);
+	Window w4 = stub_new_window(0, 0, 800, 600);
+	unsigned long desktop = 7;
+	XChangeProperty(dpy, w4, atoms[ATOM_NET_WM_DESKTOP], XA_CARDINAL, 32, PropModeReplace,
+	                (unsigned char *)&desktop, 1);
+	map_window(w4);
+
+	CHECK(window_workspace(w4) == 7, "window opened on workspace 7");
+	CHECK(!stub_window_mapped(w4), "window on the hidden workspace is not mapped");
+	CHECK(window_state(w4) == IconicState, "window on the hidden workspace is iconified");
+	CHECK(window_hidden(w4), "window on the hidden workspace is marked hidden");
+
+	change_workspace_on(0, 7, False);
+	CHECK(stub_window_mapped(w4), "window is mapped when its workspace is shown");
+	CHECK(window_state(w4) == NormalState && !window_hidden(w4),
+	      "window is normal when its workspace is shown");
 
 	printf("\n== the new calls can be bound ==\n");
 	mkdir("/tmp/rzwm-test-home", 0755);

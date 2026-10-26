@@ -121,6 +121,7 @@ static void send_wm_take_focus(Window w, Time time);
 static void set_frame_extents(Window w);
 static void set_input_focus(Client* c, Bool raise_win, Bool warp);
 static void set_input_focus_on(Client* c, int mon, Bool raise_win, Bool warp);
+static void set_client_hidden(Client* c, Bool hidden);
 static void set_wm_state(Window w, long state);
 static void setup(void);
 static void setup_atoms(void);
@@ -160,6 +161,7 @@ static const char* atom_names[ATOM_COUNT] = {
 	[ATOM_NET_SUPPORTED]                    = "_NET_SUPPORTED",
 	[ATOM_NET_WM_STATE]                     = "_NET_WM_STATE",
 	[ATOM_NET_WM_STATE_FULLSCREEN]          = "_NET_WM_STATE_FULLSCREEN",
+	[ATOM_NET_WM_STATE_HIDDEN]              = "_NET_WM_STATE_HIDDEN",
 	[ATOM_WM_STATE]                         = "WM_STATE",
 	[ATOM_NET_WM_WINDOW_TYPE]               = "_NET_WM_WINDOW_TYPE",
 	[ATOM_NET_WORKAREA]                     = "_NET_WORKAREA",
@@ -254,6 +256,26 @@ static Bool client_visible(Client* c)
 		return False;
 
 	return workspace_of_mon(c->mon) == ws;
+}
+
+/* Show or hide a client. Hiding marks the window as iconic/hidden before it is
+   unmapped so toolkits and applications can stop rendering and animations
+   while its workspace is not shown. Showing reverses this. */
+static void set_client_hidden(Client* c, Bool hidden)
+{
+	if (!c || !c->list)
+		return;
+
+	if (hidden) {
+		set_wm_state(c->win, IconicState);
+		window_set_ewmh_state(c->win, atoms[ATOM_NET_WM_STATE_HIDDEN], True);
+		XUnmapWindow(dpy, c->win);
+	}
+	else {
+		window_set_ewmh_state(c->win, atoms[ATOM_NET_WM_STATE_HIDDEN], False);
+		set_wm_state(c->win, NormalState);
+		XMapWindow(dpy, c->win);
+	}
 }
 
 static Client* add_client(Window w, Bool floating, int ws, int mon)
@@ -431,13 +453,13 @@ static void change_workspace_on(int mon, int ws, Bool warp)
 	for (int i = 0; i < LIST_COUNT; i++)
 		for (Client* c = neww->lists[i].head; c; c = c->next)
 			if (c->mapped && c->mon == mon)
-				XMapWindow(dpy, c->win);
+				set_client_hidden(c, False);
 
-	/* unmap the clients left behind on this monitor */
+	/* unmap/iconify the clients left behind on this monitor */
 	for (int i = 0; i < LIST_COUNT; i++)
 		for (Client* c = oldw->lists[i].head; c; c = c->next)
 			if (c->mapped && c->mon == mon)
-				XUnmapWindow(dpy, c->win);
+				set_client_hidden(c, True);
 
 	/* restore previous focus on this monitor, else current monitor */
 	Client* focused = neww->mon_focused[mon];
@@ -966,7 +988,7 @@ static void move_to_workspace(Client* c, int ws)
 	Bool was_visible = client_visible(c);
 
 	if (was_visible && c->mapped)
-		XUnmapWindow(dpy, c->win);
+		set_client_hidden(c, True);
 
 	ClientList* list = &workspaces[ws].lists[c->list->type];
 	move_client(list, c);
@@ -975,7 +997,7 @@ static void move_to_workspace(Client* c, int ws)
 	   switches to the target workspace */
 	Bool is_visible = client_visible(c);
 	if (is_visible && c->mapped)
-		XMapWindow(dpy, c->win);
+		set_client_hidden(c, False);
 
 	if (was_focused) {
 		workspaces[from_ws].mon_focused[mon] = replacement;
@@ -1338,10 +1360,12 @@ static void on_map_req(XEvent* xev)
 	Client* c = find_client(w);
 	if (c) {
 		c->mapped = True;
-		if (!client_visible(c))
+		if (!client_visible(c)) {
+			set_client_hidden(c, True);
 			return;
+		}
 
-		XMapWindow(dpy, w);
+		set_client_hidden(c, False);
 		tile();
 		if (cfg.new_win_focus)
 			set_input_focus(c, True, True);
@@ -1397,7 +1421,6 @@ static void on_map_req(XEvent* xev)
 
 	c->fixed = fixed;
 	c->trans_for = has_transient && transient != root && transient != w ? transient : None;
-	set_wm_state(w, NormalState);
 
 	/* position floating windows */
 	if (floating) {
@@ -1412,19 +1435,22 @@ static void on_map_req(XEvent* xev)
 		apply_fullscreen(c, True);
 
 	update_net_client_list();
+	set_frame_extents(w);
 
-	if (!client_visible(c))
+	/* a window that opens on a workspace its monitor does not show yet is
+	   iconified immediately instead of being left viewable */
+	if (!client_visible(c)) {
+		set_client_hidden(c, True);
 		return;
+	}
 
-	XMapWindow(dpy, w);
+	set_client_hidden(c, False);
 	c->mapped = True;
 
 	if (!floating && !fullscreen)
 		tile();
 	else if (floating)
 		raise_client(c);
-
-	set_frame_extents(w);
 
 	if (cfg.new_win_focus)
 		set_input_focus(c, True, True);

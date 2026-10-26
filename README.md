@@ -37,6 +37,21 @@ Consequences:
   window stays visible.
 * `_NET_CURRENT_DESKTOP` reports the workspace of the focused monitor.
 
+### Iconified hidden workspaces
+
+Windows on a workspace that is not shown by their monitor are not just moved
+out of sight: they are properly iconified. On every workspace switch rzwm
+
+1. sets the ICCCM `WM_STATE` of the windows left behind to `IconicState`,
+2. adds the EWMH `_NET_WM_STATE_HIDDEN` hint, and
+3. unmaps the windows.
+
+Toolkits and applications (browsers, video players, games, ...) use these hints
+to stop painting and pause animations, so windows on hidden workspaces consume
+noticeably less CPU/GPU. When the workspace is shown again the windows are
+mapped, `_NET_WM_STATE_HIDDEN` is removed and `WM_STATE` returns to
+`NormalState`.
+
 ### Workspace cycling
 
 Three new calls are available in the configuration file:
@@ -107,7 +122,8 @@ make test
 ```
 
 The harness covers per-monitor switching, workspace cycling, per-monitor
-focus, moving windows between workspaces and monitors, the
+focus, moving windows between workspaces and monitors, iconification of hidden
+workspaces (`WM_STATE` / `_NET_WM_STATE_HIDDEN`), the
 `_NET_CURRENT_DESKTOP` property, and that the shipped default configuration
 parses without complaints.
 

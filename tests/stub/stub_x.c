@@ -278,7 +278,7 @@ int XGetWindowProperty(Display* d, Window w, Atom property, long offset, long le
 		*nitems = 0;
 		*bytes_after = 0;
 		*prop_return = NULL;
-		return 1; /* Success */
+		return Success;
 	}
 
 	*actual_type = p->type;
@@ -291,7 +291,7 @@ int XGetWindowProperty(Display* d, Window w, Atom property, long offset, long le
 		out[i] = p->data[i];
 
 	*prop_return = (unsigned char*)out;
-	return 1;
+	return Success;
 }
 
 Status XGetWindowAttributes(Display* d, Window w, XWindowAttributes* wa)
