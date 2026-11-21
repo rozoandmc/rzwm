@@ -67,6 +67,8 @@ static WindowType get_window_type(Window w);
 static Time get_server_time(void);
 static int get_workspace_for_window(Window w, int fallback);
 static void grab_button(Mask button, Mask mod, Window w, Bool owner_events, Mask masks);
+static void ungrab_button(Mask button, Mask mod, Window w);
+static void set_click_focus_grab(Client* c, Bool enabled);
 static void grab_keys(void);
 /* void inc_gaps(void); */
 static void init_defaults(void);
@@ -300,7 +302,6 @@ static Client* add_client(Window w, Bool floating, int ws, int mon)
 	Mask window_masks = EnterWindowMask | LeaveWindowMask | FocusChangeMask | PropertyChangeMask |
 	                    StructureNotifyMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask;
 	select_input(w, window_masks);
-	grab_button(Button1, None, w, False, ButtonPressMask);
 	grab_button(Button1, cfg.modkey, w, False, ButtonPressMask);
 	grab_button(Button3, cfg.modkey, w, False, ButtonPressMask);
 
@@ -323,6 +324,9 @@ static Client* add_client(Window w, Bool floating, int ws, int mon)
 		prepend_client(list, c);
 	else
 		append_client(list, c);
+
+	/* new windows start unfocused; the grab is dropped when they gain focus */
+	set_click_focus_grab(c, True);
 
 	/* remember first created client per workspace and monitor as a fallback */
 	if (!workspaces[ws].mon_focused[c->mon])
@@ -848,6 +852,38 @@ static void grab_button(Mask button, Mask mod, Window w, Bool owner_events, Mask
 	}
 }
 
+static void ungrab_button(Mask button, Mask mod, Window w)
+{
+	Mask guards[] = {
+		0,
+		LockMask,
+		numlock_mask,
+		LockMask | numlock_mask,
+		mode_switch_mask,
+		LockMask | mode_switch_mask,
+		numlock_mask | mode_switch_mask,
+		LockMask | numlock_mask | mode_switch_mask
+	};
+
+	for (size_t i = 0; i < sizeof(guards) / sizeof(guards[0]); i++)
+		XUngrabButton(dpy, button, mod | guards[i], w);
+}
+
+/* Only unfocused windows need a click-to-focus passive grab. A focused window
+   must receive every click directly: Wine/Proton grabs the pointer itself and
+   replayed core events cannot restore XInput2 raw button events, which makes
+   the first click into a game appear to be ignored. */
+static void set_click_focus_grab(Client* c, Bool enabled)
+{
+	if (!c || !c->list)
+		return;
+
+	if (enabled)
+		grab_button(Button1, None, c->win, False, ButtonPressMask);
+	else
+		ungrab_button(Button1, None, c->win);
+}
+
 static void grab_keys(void)
 {
 	Mask guards[] = {
@@ -1104,6 +1140,9 @@ static void on_button(XEvent* xev)
 		if (ev->button == Button1)
 			set_input_focus(c, True, False);
 		XAllowEvents(dpy, ReplayPointer, ev->time);
+		/* flush the grab release before Wine handles FocusIn and tries to
+		   grab the pointer for itself */
+		XSync(dpy, False);
 		return;
 	}
 
@@ -1701,7 +1740,9 @@ void reload_config(void)
 	for (int ws = 0; ws < NUM_WORKSPACES; ws++) {
 		for (int i = 0; i < LIST_COUNT; i++) {
 			for (Client* c = workspaces[ws].lists[i].head; c; c = c->next) {
-				grab_button(Button1, None, c->win, False, ButtonPressMask);
+				set_click_focus_grab(c,
+				    workspaces[ws].mon_focused[c->mon] != c ||
+				    workspace_of_mon(c->mon) != ws);
 				grab_button(Button1, cfg.modkey, c->win, False, ButtonPressMask);
 				grab_button(Button3, cfg.modkey, c->win, False, ButtonPressMask);
 			}
@@ -1916,6 +1957,7 @@ static void set_input_focus_on(Client* c, int mon, Bool raise_win, Bool warp)
 		return;
 
 	int ws = workspace_of_mon(mon);
+	Client* prev = workspaces[ws].mon_focused[mon];
 
 	if (c) {
 		int cws = get_client_workspace(c);
@@ -1927,6 +1969,13 @@ static void set_input_focus_on(Client* c, int mon, Bool raise_win, Bool warp)
 	}
 
 	Client* focused = workspaces[ws].mon_focused[mon];
+
+	/* focused windows get every click directly (games grab the pointer
+	   themselves); unfocused ones keep the click-to-focus passive grab */
+	if (prev && prev != focused)
+		set_click_focus_grab(prev, True);
+	if (focused)
+		set_click_focus_grab(focused, False);
 
 	if (focused) {
 		mon_cur = CLAMP(mon, 0, mon_cnt - 1);
