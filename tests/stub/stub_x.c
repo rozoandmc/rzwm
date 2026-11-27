@@ -21,6 +21,7 @@ typedef struct {
 	int border;
 	Bool mapped;
 	Bool override_redirect;
+	Bool button1_grab;
 } StubWindow;
 
 typedef struct {
@@ -471,15 +472,27 @@ int XGrabButton(Display* d, unsigned int button, unsigned int modifiers, Window 
                 Bool owner_events, unsigned int event_mask, int pointer_mode, int keyboard_mode,
                 Window confine_to, Cursor cursor)
 {
-	(void)d; (void)button; (void)modifiers; (void)grab_window; (void)owner_events;
-	(void)event_mask; (void)pointer_mode; (void)keyboard_mode; (void)confine_to; (void)cursor;
+	(void)d; (void)owner_events; (void)event_mask; (void)pointer_mode; (void)keyboard_mode;
+	(void)confine_to; (void)cursor;
+	StubWindow* w = win_find(grab_window);
+	if (w && button == Button1 && modifiers == None)
+		w->button1_grab = True;
 	return 0;
 }
 
 int XUngrabButton(Display* d, unsigned int button, unsigned int modifiers, Window grab_window)
 {
-	(void)d; (void)button; (void)modifiers; (void)grab_window;
+	(void)d; (void)modifiers;
+	StubWindow* w = win_find(grab_window);
+	if (w && (button == Button1 || button == AnyButton))
+		w->button1_grab = False;
 	return 0;
+}
+
+Bool stub_button1_grabbed(Window w)
+{
+	StubWindow* sw = win_find(w);
+	return sw && sw->button1_grab;
 }
 
 int XGrabPointer(Display* d, Window grab_window, Bool owner_events, unsigned int event_mask,

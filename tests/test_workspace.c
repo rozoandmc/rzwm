@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -462,6 +463,102 @@ int main(void)
 		if (cfg.binds[i].type == TYPE_FUNC && cfg.binds[i].action.fn == switch_next_workspace)
 			home_next = True;
 	CHECK(home_next, "the bindings of ~/.config/rzwmrc were applied");
+
+	printf("\n== click-to-focus grabs follow X focus ==\n");
+	Window ga = stub_new_window(10, 10, 200, 100);
+	stub_set_pointer(100, 50);
+	map_window(ga);
+	Client* ca = find_client(ga);
+	set_input_focus(ca, False, False);
+	CHECK(focused_client == ca, "the first window owns X focus");
+	CHECK(!stub_button1_grabbed(ga), "the focused window has no click-to-focus grab");
+
+	Window gb = stub_new_window(1930, 10, 200, 100);
+	stub_set_pointer(2020, 50);
+	map_window(gb);
+	Client* cb = find_client(gb);
+	set_input_focus(cb, False, False);
+	CHECK(focused_client == cb, "the window on monitor 1 owns X focus");
+	CHECK(!stub_button1_grabbed(gb), "the newly focused window has no click-to-focus grab");
+	CHECK(stub_button1_grabbed(ga), "the window on monitor 0 regains its grab");
+
+	set_input_focus(ca, False, False);
+	CHECK(focused_client == ca, "focus moving back to monitor 0 updates X focus");
+	CHECK(!stub_button1_grabbed(ga), "the refocused window drops its grab");
+	CHECK(stub_button1_grabbed(gb), "the window that lost focus regains its grab");
+
+	move_next_mon();
+	CHECK(window_monitor(ga) == 1, "the focused window moved to monitor 1");
+	CHECK(focused_client == ca, "the moved window keeps X focus");
+	CHECK(!stub_button1_grabbed(ga), "the moved window stays grab-free");
+
+	printf("\n== invalid config values are rejected ==\n");
+	FILE* strict_rc = fopen("/tmp/rzwm-test-home/.config/rzwmrc", "w");
+	CHECK(strict_rc != NULL, "the strict config was created");
+	if (strict_rc) {
+		fputs("motion_throttle : 0\n"
+		      "gaps : abc\n"
+		      "new_win_focus : true # keep this enabled\n"
+		      "focused_border_colour : #c0cbff # trailing comment\n"
+		      "master_width : 60 # percent\n"
+		      "workspace : mod + 2 : move 2\n"
+		      "workspace : mod + 3 : move 3xyz\n"
+		      "open_in_workspace : \"foo:bar\" : 2\n"
+		      "open_in_workspace : \"baz\" : 9x\n"
+		      "mod_key : super\n", strict_rc);
+		fclose(strict_rc);
+	}
+
+	int saved_err = dup(fileno(stderr));
+	int devnull = open("/dev/null", O_WRONLY);
+	if (saved_err >= 0 && devnull >= 0)
+		dup2(devnull, fileno(stderr));
+
+	free_config(&cfg);
+	init_defaults();
+	parse_rc = parse(&cfg);
+
+	fflush(stderr);
+	if (saved_err >= 0) {
+		dup2(saved_err, fileno(stderr));
+		close(saved_err);
+	}
+	if (devnull >= 0)
+		close(devnull);
+	cfg.warp_cursor = False;
+
+	CHECK(parse_rc == 0, "invalid values do not fail the whole config");
+	CHECK(cfg.motion_throttle >= 1, "motion_throttle 0 was rejected");
+	CHECK(cfg.gaps == 10, "non-numeric gaps keeps the default");
+	CHECK(cfg.new_win_focus == True, "trailing comment does not disable a boolean");
+	CHECK(cfg.border_foc_col != (long)WhitePixel(dpy, DefaultScreen(dpy)),
+	      "trailing comment does not break a colour");
+	CHECK(cfg.master_width[0] == 0.6f, "trailing comment does not break master_width");
+	CHECK(cfg.modkey == Mod4Mask, "mod_key was applied");
+
+	Bool ws_mod_resolved = False, bad_ws_bound = False;
+	for (int i = 0; i < cfg.n_binds; i++) {
+		Binding* b = &cfg.binds[i];
+		if (b->type == TYPE_WS_CHANGE && b->action.ws == 1 && b->mods == cfg.modkey)
+			ws_mod_resolved = True;
+		if (b->type == TYPE_WS_CHANGE && b->action.ws == 2)
+			bad_ws_bound = True;
+	}
+	CHECK(ws_mod_resolved, "mod was resolved against a later mod_key");
+	CHECK(!bad_ws_bound, "a workspace action with trailing garbage was rejected");
+
+	Bool quoted_rule = False, bad_rule = False;
+	for (int i = 0; i < MAX_ITEMS; i++) {
+		WorkspaceRule* r = &cfg.open_in_workspace[i];
+		if (!r->name)
+			continue;
+		if (!strcmp(r->name, "foo:bar") && r->workspace == 1)
+			quoted_rule = True;
+		if (!strcmp(r->name, "baz"))
+			bad_rule = True;
+	}
+	CHECK(quoted_rule, "a quoted colon in an app name was preserved");
+	CHECK(!bad_rule, "an out-of-range workspace rule was rejected");
 
 	printf("\n%d checks, %d failures\n", checks, failures);
 	return failures ? 1 : 0;

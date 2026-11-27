@@ -502,6 +502,7 @@ Window stub_new_window(int x, int y, int width, int height);
 void stub_set_pointer(int x, int y);
 void stub_get_pointer(int* x, int* y);
 Bool stub_window_mapped(Window w);
+Bool stub_button1_grabbed(Window w);
 void stub_window_geometry(Window w, int* x, int* y, int* width, int* height);
 long stub_root_desktop(void);
 int stub_atom(const char* name);

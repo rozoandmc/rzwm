@@ -69,6 +69,7 @@ static int get_workspace_for_window(Window w, int fallback);
 static void grab_button(Mask button, Mask mod, Window w, Bool owner_events, Mask masks);
 static void ungrab_button(Mask button, Mask mod, Window w);
 static void set_click_focus_grab(Client* c, Bool enabled);
+static void set_focused_client(Client* c);
 static void grab_keys(void);
 /* void inc_gaps(void); */
 static void init_defaults(void);
@@ -212,6 +213,8 @@ struct {
 
 static Workspace workspaces[NUM_WORKSPACES] = { 0 };
 static Client* managed_clients = NULL;
+/* the client that currently owns the X input focus */
+static Client* focused_client = NULL;
 static Config cfg = { 0 };
 static EventHandler evtable[LASTEvent] = { NULL };
 static Display* dpy = NULL;
@@ -326,7 +329,7 @@ static Client* add_client(Window w, Bool floating, int ws, int mon)
 		append_client(list, c);
 
 	/* new windows start unfocused; the grab is dropped when they gain focus */
-	set_click_focus_grab(c, True);
+	set_click_focus_grab(c, c != focused_client);
 
 	/* remember first created client per workspace and monitor as a fallback */
 	if (!workspaces[ws].mon_focused[c->mon])
@@ -884,6 +887,22 @@ static void set_click_focus_grab(Client* c, Bool enabled)
 		ungrab_button(Button1, None, c->win);
 }
 
+/* X input focus is global, unlike the per-monitor focus stored in Workspace.
+   Keep the passive grabs in sync with the client that actually owns it. */
+static void set_focused_client(Client* c)
+{
+	if (focused_client == c)
+		return;
+
+	if (focused_client)
+		set_click_focus_grab(focused_client, True);
+
+	focused_client = c;
+
+	if (c)
+		set_click_focus_grab(c, False);
+}
+
 static void grab_keys(void)
 {
 	Mask guards[] = {
@@ -999,8 +1018,9 @@ static void move_mon(int dir)
 	int ws = get_client_workspace(c);
 
 	/* the old monitor loses the window */
-	if (workspaces[ws].mon_focused[from] == c)
-		workspaces[ws].mon_focused[from] = NULL;
+	for (int m = 0; m < MAX_MONITORS; m++)
+		if (workspaces[ws].mon_focused[m] == c)
+			workspaces[ws].mon_focused[m] = NULL;
 
 	c->mon = target;
 	mon_cur = target;
@@ -1015,6 +1035,7 @@ static void move_mon(int dir)
 		centre_client(c);
 
 	tile();
+	set_input_focus_on(c, target, False, False);
 	if (cfg.warp_cursor)
 		warp_cursor(c);
 }
@@ -1365,6 +1386,8 @@ static void on_destroy_ntf(XEvent* xev)
 		drag.client = NULL;
 		drag.mode = DRAG_NONE;
 	}
+	if (focused_client == c)
+		focused_client = NULL;
 	free(c);
 	update_net_client_list();
 
@@ -1639,6 +1662,8 @@ static void on_unmap_ntf(XEvent* xev)
 	}
 
 	c->mapped = False;
+	if (focused_client == c)
+		set_focused_client(NULL);
 	if (!client_visible(c))
 		return;
 	tile();
@@ -1740,9 +1765,7 @@ void reload_config(void)
 	for (int ws = 0; ws < NUM_WORKSPACES; ws++) {
 		for (int i = 0; i < LIST_COUNT; i++) {
 			for (Client* c = workspaces[ws].lists[i].head; c; c = c->next) {
-				set_click_focus_grab(c,
-				    workspaces[ws].mon_focused[c->mon] != c ||
-				    workspace_of_mon(c->mon) != ws);
+				set_click_focus_grab(c, c != focused_client);
 				grab_button(Button1, cfg.modkey, c->win, False, ButtonPressMask);
 				grab_button(Button3, cfg.modkey, c->win, False, ButtonPressMask);
 			}
@@ -1957,7 +1980,6 @@ static void set_input_focus_on(Client* c, int mon, Bool raise_win, Bool warp)
 		return;
 
 	int ws = workspace_of_mon(mon);
-	Client* prev = workspaces[ws].mon_focused[mon];
 
 	if (c) {
 		int cws = get_client_workspace(c);
@@ -1970,13 +1992,6 @@ static void set_input_focus_on(Client* c, int mon, Bool raise_win, Bool warp)
 
 	Client* focused = workspaces[ws].mon_focused[mon];
 
-	/* focused windows get every click directly (games grab the pointer
-	   themselves); unfocused ones keep the click-to-focus passive grab */
-	if (prev && prev != focused)
-		set_click_focus_grab(prev, True);
-	if (focused)
-		set_click_focus_grab(focused, False);
-
 	if (focused) {
 		mon_cur = CLAMP(mon, 0, mon_cnt - 1);
 		Window w = find_toplevel(focused->win);
@@ -1988,6 +2003,7 @@ static void set_input_focus_on(Client* c, int mon, Bool raise_win, Bool warp)
 			XFree(hints);
 
 		XSetInputFocus(dpy, accepts_focus ? w : root, RevertToPointerRoot, time);
+		set_focused_client(focused);
 		send_wm_take_focus(w, time);
 
 		if (raise_win && (is_floating(focused) || !cfg.floating_on_top ||
@@ -2003,6 +2019,7 @@ static void set_input_focus_on(Client* c, int mon, Bool raise_win, Bool warp)
 	}
 	else if (mon == mon_index(mon_cur)) {
 		XSetInputFocus(dpy, root, RevertToPointerRoot, get_server_time());
+		set_focused_client(NULL);
 		XDeleteProperty(dpy, root, atoms[ATOM_NET_ACTIVE_WINDOW]);
 	}
 
