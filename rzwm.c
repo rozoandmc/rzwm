@@ -287,6 +287,12 @@ static void set_client_hidden(Client* c, Bool hidden)
 
 static Client* add_client(Window w, Bool floating, int ws, int mon)
 {
+	XWindowAttributes wa;
+	if (!XGetWindowAttributes(dpy, w, &wa)) {
+		wlog("Window 0x%lx vanished before it could be managed", (unsigned long)w);
+		return NULL;
+	}
+
 	Client* c = malloc(sizeof(Client));
 	if (!c) {
 		wlog("Out of memory. Could not allocate client");
@@ -308,8 +314,6 @@ static Client* add_client(Window w, Bool floating, int ws, int mon)
 	grab_button(Button1, cfg.modkey, w, False, ButtonPressMask);
 	grab_button(Button3, cfg.modkey, w, False, ButtonPressMask);
 
-	XWindowAttributes wa;
-	XGetWindowAttributes(dpy, w, &wa);
 	c->x = wa.x;
 	c->y = wa.y;
 	c->w = wa.width;
@@ -2040,8 +2044,8 @@ static void setup(void)
 		die(E_DISPLAY, NULL);
 	root = XDefaultRootWindow(dpy);
 
-	setup_atoms();
 	other_wm();
+	setup_atoms();
 	init_defaults();
 	if (parse(&cfg)) {
 		wlog("Could not parse configuration; using defaults");
@@ -2399,11 +2403,18 @@ static void update_modifier_masks(void)
 	numlock_mask = 0;
 	mode_switch_mask = 0;
 
+	if (!mod_mapping) {
+		wlog("Could not read the modifier mapping");
+		return;
+	}
+
 	int n_masks = 8;
 	for (int i = 0; i < n_masks; i++) {
 		for (int j = 0; j < mod_mapping->max_keypermod; j++) {
 			/* keycode at mod[i][j] */
 			KeyCode keycode = mod_mapping->modifiermap[i * mod_mapping->max_keypermod + j];
+			if (!keycode)
+				continue;
 			if (keycode == num)
 				numlock_mask = (1u << i); /* which mod bit == NumLock key */
 			if (keycode == mode)

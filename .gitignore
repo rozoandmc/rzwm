@@ -1,4 +1,5 @@
 build/
 rzwm
+tests/rzwm_test
 compile_flags.txt
 *.swp

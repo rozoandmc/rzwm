@@ -22,6 +22,7 @@ typedef struct {
 	Bool mapped;
 	Bool override_redirect;
 	Bool button1_grab;
+	Bool attributes_fail;
 } StubWindow;
 
 typedef struct {
@@ -50,6 +51,9 @@ static Display display = { 0 };
 static int num_monitors = 2;
 static int monitor_width = 1920;
 static int monitor_height = 1080;
+
+static Bool fail_modifier_mapping = False;
+static KeySym unmapped_keysym = 0;
 
 /* ------------------------------------------------------------------ */
 
@@ -82,6 +86,8 @@ void stub_reset(void)
 	pointer_x = pointer_y = 0;
 	focused_window = None;
 	num_monitors = 2;
+	fail_modifier_mapping = False;
+	unmapped_keysym = 0;
 }
 
 Window stub_new_window(int x, int y, int width, int height)
@@ -99,6 +105,23 @@ Window stub_new_window(int x, int y, int width, int height)
 	w->mapped = False;
 	w->override_redirect = False;
 	return w->id;
+}
+
+void stub_fail_window_attributes(Window w)
+{
+	StubWindow* sw = win_find(w);
+	if (sw)
+		sw->attributes_fail = True;
+}
+
+void stub_fail_modifier_mapping(Bool fail)
+{
+	fail_modifier_mapping = fail;
+}
+
+void stub_unmap_keysym(KeySym sym)
+{
+	unmapped_keysym = sym;
 }
 
 void stub_set_pointer(int x, int y)
@@ -301,6 +324,8 @@ Status XGetWindowAttributes(Display* d, Window w, XWindowAttributes* wa)
 	memset(wa, 0, sizeof(*wa));
 
 	StubWindow* sw = win_find(w);
+	if (sw && sw->attributes_fail)
+		return 0;
 	wa->x = sw ? sw->x : 0;
 	wa->y = sw ? sw->y : 0;
 	wa->width = sw ? sw->w : 0;
@@ -600,6 +625,9 @@ Status XGetTransientForHint(Display* d, Window w, Window* transient)
 XModifierKeymap* XGetModifierMapping(Display* d)
 {
 	(void)d;
+	if (fail_modifier_mapping)
+		return NULL;
+
 	XModifierKeymap* map = calloc(1, sizeof(*map));
 	map->max_keypermod = 8;
 	map->modifiermap = calloc(8 * map->max_keypermod, sizeof(KeyCode));
@@ -630,7 +658,7 @@ int XRefreshKeyboardMapping(XMappingEvent* ev)
 KeyCode XKeysymToKeycode(Display* d, KeySym sym)
 {
 	(void)d;
-	if (!sym)
+	if (!sym || sym == unmapped_keysym)
 		return 0;
 	return (KeyCode)(10 + (sym % 200));
 }

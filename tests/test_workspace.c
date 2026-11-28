@@ -161,6 +161,33 @@ int main(void)
 	CHECK(desktops[0] == 0 && desktops[1] == 0,
 	      "per-monitor desktop property starts both monitors on workspace 0");
 
+	printf("\n== windows that vanish before they are managed are dropped ==\n");
+	Window vanished = stub_new_window(0, 0, 100, 100);
+	stub_fail_window_attributes(vanished);
+	CHECK(add_client(vanished, False, 0, 0) == NULL,
+	      "add_client rejects a window whose attributes cannot be read");
+	CHECK(find_client(vanished) == NULL, "the vanished window was not added to a workspace");
+	Bool managed_vanished = False;
+	for (Client* c = managed_clients; c; c = c->managed_next)
+		if (c->win == vanished)
+			managed_vanished = True;
+	CHECK(!managed_vanished, "the vanished window was not added to the managed list");
+
+	printf("\n== modifier masks tolerate a broken modifier mapping ==\n");
+	stub_fail_modifier_mapping(True);
+	numlock_mask = 7;
+	mode_switch_mask = 8;
+	update_modifier_masks();
+	CHECK(numlock_mask == 0 && mode_switch_mask == 0,
+	      "a missing modifier mapping leaves no stale modifier masks");
+	stub_fail_modifier_mapping(False);
+	stub_unmap_keysym(XK_Num_Lock);
+	numlock_mask = 9;
+	update_modifier_masks();
+	CHECK(numlock_mask == 0, "keycode 0 does not claim a modifier bit");
+	stub_unmap_keysym(0);
+	update_modifier_masks();
+
 	printf("\n== windows open on the monitor holding the cursor ==\n");
 	stub_set_pointer(100, 100);
 	Window w1 = stub_new_window(0, 0, 800, 600);
