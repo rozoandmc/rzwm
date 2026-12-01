@@ -243,7 +243,7 @@ static int mon_index(int mon)
 /* workspace currently shown on the given monitor */
 static int workspace_of_mon(int mon)
 {
-	return cur_ws[CLAMP(mon, 0, MAX_MONITORS - 1)];
+	return cur_ws[mon_index(mon)];
 }
 
 /* workspace currently shown on the focused monitor */
@@ -420,7 +420,7 @@ static void centre_client(Client* c)
 	if (!c || mon_cnt < 1)
 		return;
 
-	Monitor* m = &mons[c->mon];
+	Monitor* m = &mons[mon_index(c->mon)];
 	int x = m->x + m->res.left;
 	int y = m->y + m->res.top;
 	int w = MAX(1, m->w - m->res.left - m->res.right);
@@ -1055,10 +1055,15 @@ void move_prev_mon(void)
 	move_mon(-1);
 }
 
-static void move_to_workspace(Client* c, int ws)
+static void move_to_workspace_r(Client* c, int ws, Client** seen, size_t* seen_count)
 {
 	if (!c || ws < 0 || ws >= NUM_WORKSPACES)
 		return;
+
+	for (size_t i = 0; i < *seen_count; i++)
+		if (seen[i] == c)
+			return;
+	seen[(*seen_count)++] = c;
 
 	int from_ws = get_client_workspace(c);
 	if (from_ws < 0 || from_ws == ws)
@@ -1098,7 +1103,24 @@ static void move_to_workspace(Client* c, int ws)
 	/* keep dialogs on same desktop as parent */
 	for (Client* child = managed_clients; child; child = child->managed_next)
 		if (child != c && child->trans_for == c->win)
-			move_to_workspace(child, ws);
+			move_to_workspace_r(child, ws, seen, seen_count);
+}
+
+static void move_to_workspace(Client* c, int ws)
+{
+	size_t count = 1;
+	for (Client* p = managed_clients; p; p = p->managed_next)
+		count++;
+
+	Client** seen = malloc(count * sizeof(*seen));
+	if (!seen) {
+		wlog("Out of memory. Could not move window workspace");
+		return;
+	}
+
+	size_t seen_count = 0;
+	move_to_workspace_r(c, ws, seen, &seen_count);
+	free(seen);
 }
 
 static void move_win(Direction dir)
@@ -1562,6 +1584,7 @@ static void on_motion(XEvent* xev)
 
 	int mon = drag.mode == DRAG_RESIZE ? drag.client->mon :
 	          get_monitor_for_point((Point){ motion_ev->x_root, motion_ev->y_root });
+	mon = mon_index(mon);
 	Monitor* m = &mons[mon];
 	int left = m->x + m->res.left;
 	int top = m->y + m->res.top;
@@ -1844,7 +1867,7 @@ static void resize_win(Direction dir)
 	int amount = cfg.resize_window_amt;
 	if (!c || !is_floating(c))
 		return;
-	Monitor* m = &mons[c->mon];
+	Monitor* m = &mons[mon_index(c->mon)];
 
 	switch (dir) {
 	case LEFT:
@@ -2426,8 +2449,9 @@ static void update_modifier_masks(void)
 
 static void update_mons(void)
 {
-	XineramaScreenInfo* info;
+	XineramaScreenInfo* info = NULL;
 	Monitor* old = mons;
+	int count = 1;
 
 	scrw = XDisplayWidth(dpy, DefaultScreen(dpy));
 	scrh = XDisplayHeight(dpy, DefaultScreen(dpy));
@@ -2438,12 +2462,25 @@ static void update_mons(void)
 	}
 
 	if (XineramaIsActive(dpy)) {
-		info = XineramaQueryScreens(dpy, &mon_cnt);
-		mons = malloc(sizeof *mons * mon_cnt);
-		if (!mons) {
-			die(E_OOM, "monitors");
+		int n = 0;
+		XineramaScreenInfo* queried = XineramaQueryScreens(dpy, &n);
+		if (queried && n > 0) {
+			info = queried;
+			count = CLAMP(n, 1, MAX_MONITORS);
 		}
-		for (int i = 0; i < mon_cnt; i++) {
+		else {
+			if (queried)
+				XFree(queried);
+			wlog("Xinerama reported no screens; using a single monitor");
+		}
+	}
+
+	mons = calloc((size_t)count, sizeof *mons);
+	if (!mons)
+		die(E_OOM, "monitors");
+
+	if (info) {
+		for (int i = 0; i < count; i++) {
 			mons[i].x = info[i].x_org;
 			mons[i].y = info[i].y_org;
 			mons[i].w = info[i].width;
@@ -2452,16 +2489,28 @@ static void update_mons(void)
 		XFree(info);
 	}
 	else {
-		mon_cnt = 1;
-		mons = malloc(sizeof *mons);
-		if (!mons) {
-			die(E_OOM, "monitor");
-		}
 		mons[0].x = 0;
 		mons[0].y = 0;
 		mons[0].w = scrw;
 		mons[0].h = scrh;
 	}
+	mon_cnt = count;
+
+	for (Client* c = managed_clients; c; c = c->managed_next) {
+		int mon = c->mon;
+		if (mon < 0 || mon >= mon_cnt)
+			mon = get_monitor_for_point(get_window_center(c));
+		c->mon = mon_index(mon);
+	}
+
+	for (int i = 0; i < NUM_WORKSPACES; i++)
+		for (int m = 0; m < MAX_MONITORS; m++) {
+			Client* c = workspaces[i].mon_focused[m];
+			if (c && c->mon != m)
+				workspaces[i].mon_focused[m] = NULL;
+		}
+
+	mon_cur = mon_index(mon_cur);
 
 	free(old);
 

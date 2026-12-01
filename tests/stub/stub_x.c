@@ -53,6 +53,8 @@ static int monitor_width = 1920;
 static int monitor_height = 1080;
 
 static Bool fail_modifier_mapping = False;
+static Bool fail_xinerama = False;
+static Bool empty_xinerama = False;
 static KeySym unmapped_keysym = 0;
 
 /* ------------------------------------------------------------------ */
@@ -87,6 +89,8 @@ void stub_reset(void)
 	focused_window = None;
 	num_monitors = 2;
 	fail_modifier_mapping = False;
+	fail_xinerama = False;
+	empty_xinerama = False;
 	unmapped_keysym = 0;
 }
 
@@ -117,6 +121,16 @@ void stub_fail_window_attributes(Window w)
 void stub_fail_modifier_mapping(Bool fail)
 {
 	fail_modifier_mapping = fail;
+}
+
+void stub_fail_xinerama(Bool fail)
+{
+	fail_xinerama = fail;
+}
+
+void stub_empty_xinerama(Bool empty)
+{
+	empty_xinerama = empty;
 }
 
 void stub_unmap_keysym(KeySym sym)
@@ -743,6 +757,14 @@ Bool XineramaIsActive(Display* dpy)
 XineramaScreenInfo* XineramaQueryScreens(Display* dpy, int* number)
 {
 	(void)dpy;
+	if (fail_xinerama) {
+		*number = 0;
+		return NULL;
+	}
+	if (empty_xinerama) {
+		*number = 0;
+		return calloc(1, sizeof(XineramaScreenInfo));
+	}
 	XineramaScreenInfo* info = calloc(num_monitors, sizeof(*info));
 	for (int i = 0; i < num_monitors; i++) {
 		info[i].screen_number = i;

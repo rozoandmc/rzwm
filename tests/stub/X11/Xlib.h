@@ -500,6 +500,8 @@ Window XCreateSimpleWindow(Display* d, Window parent, int x, int y, unsigned int
 void stub_reset(void);
 void stub_fail_window_attributes(Window w);
 void stub_fail_modifier_mapping(Bool fail);
+void stub_fail_xinerama(Bool fail);
+void stub_empty_xinerama(Bool empty);
 void stub_unmap_keysym(KeySym sym);
 Window stub_new_window(int x, int y, int width, int height);
 void stub_set_pointer(int x, int y);

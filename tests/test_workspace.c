@@ -587,6 +587,69 @@ int main(void)
 	CHECK(quoted_rule, "a quoted colon in an app name was preserved");
 	CHECK(!bad_rule, "an out-of-range workspace rule was rejected");
 
+	printf("\n== Xinerama results are clamped and validated ==\n");
+	stub_set_num_monitors(MAX_MONITORS + 8);
+	update_mons();
+	CHECK(mon_cnt == MAX_MONITORS, "monitor count is clamped to MAX_MONITORS");
+	CHECK(mons[MAX_MONITORS - 1].x == mons[MAX_MONITORS - 2].x + mons[MAX_MONITORS - 2].w,
+	      "the last kept monitor has valid geometry");
+	CHECK(mon_index(MAX_MONITORS + 8) == MAX_MONITORS - 1, "monitor indices are clamped to the live range");
+
+	stub_fail_xinerama(True);
+	update_mons();
+	CHECK(mon_cnt == 1, "a NULL Xinerama query falls back to one monitor");
+	CHECK(mons[0].w == scrw && mons[0].h == scrh, "the fallback monitor covers the screen");
+	stub_fail_xinerama(False);
+
+	stub_empty_xinerama(True);
+	update_mons();
+	CHECK(mon_cnt == 1 && mons[0].w == scrw, "an empty Xinerama result falls back to one monitor");
+	stub_empty_xinerama(False);
+
+	printf("\n== clients are reassigned after a monitor is removed ==\n");
+	stub_set_num_monitors(2);
+	update_mons();
+	Window hp = stub_new_window(1930, 10, 200, 100);
+	stub_set_pointer(2020, 50);
+	map_window(hp);
+	Client* hc = find_client(hp);
+	CHECK(hc && hc->mon == 1, "the window opened on the second monitor");
+	move_to_workspace(hc, 0);
+	change_workspace_on(1, 0, False);
+	set_input_focus(hc, False, False);
+	CHECK(mon_cur == 1, "focus is on the second monitor");
+
+	stub_set_num_monitors(1);
+	update_mons();
+	CHECK(mon_cnt == 1, "the removed monitor is gone");
+	CHECK(hc->mon == 0, "the client was reassigned to a live monitor");
+	CHECK(mon_cur == 0, "the current monitor index was clamped");
+	CHECK(workspace_of_mon(hc->mon) == cur_ws[0], "workspace lookup stays in range");
+	centre_client(hc);
+	CHECK(hc->x >= 0 && hc->x < scrw, "centering uses the reassigned monitor");
+	stub_set_num_monitors(2);
+	update_mons();
+
+	printf("\n== mutual transients do not recurse forever ==\n");
+	Window t1 = stub_new_window(10, 10, 200, 100);
+	Window t2 = stub_new_window(1930, 10, 200, 100);
+	stub_set_pointer(100, 50);
+	map_window(t1);
+	stub_set_pointer(2020, 50);
+	map_window(t2);
+	Client* ta = find_client(t1);
+	Client* tb = find_client(t2);
+	CHECK(ta && tb, "both transient windows were managed");
+
+	ta->trans_for = t2;
+	tb->trans_for = t1;
+	move_to_workspace(ta, 0);
+	CHECK(window_workspace(t1) == 0 && window_workspace(t2) == 0,
+	      "both dialogs start on workspace 0");
+	move_to_workspace(ta, 5);
+	CHECK(window_workspace(t1) == 5 && window_workspace(t2) == 5,
+	      "mutual transients move together without recursing forever");
+
 	printf("\n%d checks, %d failures\n", checks, failures);
 	return failures ? 1 : 0;
 }
